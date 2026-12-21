@@ -247,6 +247,33 @@ class SupportChatIntegrationTest {
         assertThat(aiLookupReply.senderRole()).isEqualTo(SenderRole.AI);
         assertThat(aiLookupReply.content()).contains("DH01").contains("Đang giao hàng");
 
+        // Test multi-turn order-attribute follow-up ("khi nào nhận được" remembers #DH01)
+        session.send("/app/chat.send/" + roomId, new ChatMessageRequest(
+                "Trương Gia Kiệt",
+                SenderRole.CUSTOMER,
+                "Vậy khi nào nhận được vậy, chờ lâu quá bực mình thật"
+        ));
+        assertThat(received.poll(5, TimeUnit.SECONDS)).isNotNull();
+        ChatMessageDto aiFollowUpReply = received.poll(5, TimeUnit.SECONDS);
+        assertThat(aiFollowUpReply).isNotNull();
+        assertThat(aiFollowUpReply.senderRole()).isEqualTo(SenderRole.AI);
+        assertThat(aiFollowUpReply.content())
+                .contains("xin lỗi")
+                .contains("DH01")
+                .contains("18:00");
+
+        // Test explicit human handoff
+        session.send("/app/chat.send/" + roomId, new ChatMessageRequest(
+                "Trương Gia Kiệt",
+                SenderRole.CUSTOMER,
+                "Cho tôi gặp nhân viên thật"
+        ));
+        assertThat(received.poll(5, TimeUnit.SECONDS)).isNotNull();
+        ChatMessageDto aiHandoffReply = received.poll(5, TimeUnit.SECONDS);
+        assertThat(aiHandoffReply).isNotNull();
+        assertThat(aiHandoffReply.senderRole()).isEqualTo(SenderRole.AI);
+        assertThat(aiHandoffReply.content()).contains("ưu tiên");
+
         // Test Agent AI Suggest endpoint
         ResponseEntity<Map> suggestRes = restTemplate.postForEntity(
                 "/api/support/rooms/" + roomId + "/ai-suggest",

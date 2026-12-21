@@ -23,8 +23,10 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * AI Customer Support Assistant with:
- * - Multi-turn conversation context memory
+ * AI Customer Support Assistant trained for high customer satisfaction:
+ * - Sentiment & urgency detection (empathy + de-escalation for frustrated customers)
+ * - Human agent handoff recognition
+ * - Multi-turn conversation memory & order-attribute follow-up reasoning
  * - Verified Order & Policy Knowledge Base lookup before answering
  * - Strict on-topic grounding & off-topic rejection
  * - Optional Gemini API integration with grounded context injection
@@ -35,16 +37,37 @@ public class AiSupportService {
     private static final Logger log = LoggerFactory.getLogger(AiSupportService.class);
     private static final Pattern ORDER_CODE_PATTERN = Pattern.compile("(?i)\\b(?:#?(?:DH|ORD|OD)[A-Z0-9]{2,10}|#\\d{3,10})\\b");
 
-    /**
-     * Built-in verified order records for demonstration & lookup verification.
-     */
     private static final Map<String, OrderRecord> ORDER_DATABASE = new LinkedHashMap<>();
 
     static {
-        ORDER_DATABASE.put("DH01", new OrderRecord("DH01", "Đang giao hàng (đã rời kho phân loại TP.HCM)", "Dự kiến giao trong hôm nay trước 18:00", "290.000đ (Đã thanh toán)"));
-        ORDER_DATABASE.put("DH02", new OrderRecord("DH02", "Chờ xác nhận & đóng gói tại kho", "Dự kiến giao trong 1–2 ngày tới", "450.000đ (COD)"));
-        ORDER_DATABASE.put("DH03", new OrderRecord("DH03", "Đã giao thành công", "Đã ký nhận lúc 09:40 ngày 20/12/2026", "620.000đ (VNPay)"));
-        ORDER_DATABASE.put("DH2026", new OrderRecord("DH2026", "Đang xử lý hoàn tiền", "Đã duyệt hoàn tiền, dự kiến về tài khoản trong 1–3 ngày làm việc", "350.000đ (MoMo)"));
+        ORDER_DATABASE.put("DH01", new OrderRecord(
+                "DH01",
+                "Đang giao hàng (đã rời kho phân loại TP.HCM)",
+                "Dự kiến giao trong hôm nay trước 18:00",
+                "290.000đ (Đã thanh toán)",
+                false
+        ));
+        ORDER_DATABASE.put("DH02", new OrderRecord(
+                "DH02",
+                "Chờ xác nhận & đóng gói tại kho",
+                "Dự kiến giao trong 1–2 ngày tới",
+                "450.000đ (COD - Thanh toán khi nhận hàng)",
+                true
+        ));
+        ORDER_DATABASE.put("DH03", new OrderRecord(
+                "DH03",
+                "Đã giao thành công",
+                "Đã ký nhận lúc 09:40 ngày 20/12/2026",
+                "620.000đ (VNPay - Đã thanh toán)",
+                false
+        ));
+        ORDER_DATABASE.put("DH2026", new OrderRecord(
+                "DH2026",
+                "Đang xử lý hoàn tiền",
+                "Đã duyệt hoàn tiền, dự kiến về tài khoản trong 1–3 ngày làm việc",
+                "350.000đ (MoMo - Hoàn về ví)",
+                false
+        ));
     }
 
     private final boolean aiEnabled;
@@ -89,21 +112,18 @@ public class AiSupportService {
             return null;
         }
 
-        // Step 1: Extract entities & look up verified facts before generating response
-        String orderCode = extractOrderCode(cleanQuestion);
-        if (orderCode == null) {
-            orderCode = findOrderCodeInHistory(recentMessages);
-        }
-        OrderRecord matchedOrder = orderCode != null ? ORDER_DATABASE.get(orderCode) : null;
+        String currentOrderCode = extractOrderCode(cleanQuestion);
+        String resolvedOrderCode = currentOrderCode != null ? currentOrderCode : findOrderCodeInHistory(recentMessages);
+        OrderRecord matchedOrder = resolvedOrderCode != null ? ORDER_DATABASE.get(resolvedOrderCode) : null;
 
         if (!geminiApiKey.isEmpty()) {
-            String geminiReply = callGeminiApi(room, recentMessages, cleanQuestion, orderCode, matchedOrder);
+            String geminiReply = callGeminiApi(room, recentMessages, cleanQuestion, resolvedOrderCode, matchedOrder);
             if (geminiReply != null && !geminiReply.isBlank()) {
                 return geminiReply.trim();
             }
         }
 
-        return generateReasonedLocalReply(room, recentMessages, cleanQuestion, orderCode, matchedOrder);
+        return generateReasonedLocalReply(room, recentMessages, cleanQuestion, currentOrderCode, resolvedOrderCode, matchedOrder);
     }
 
     private String callGeminiApi(
@@ -115,13 +135,13 @@ public class AiSupportService {
         try {
             String verifiedFacts = buildVerifiedFactsContext(orderCode, matchedOrder);
             String systemPrompt = """
-                    Bạn là Trợ lý AI Chăm sóc Khách hàng (CSKH) chuyên nghiệp.
+                    Bạn là Trợ lý AI Chăm sóc Khách hàng (CSKH) tận tâm, lịch sự và chuyên nghiệp.
                     QUY TẮC BẮT BUỘC:
-                    1. Hãy phân tích kỹ câu hỏi của khách hàng, đối chiếu với DỮ LIỆU ĐÃ XÁC MINH và lịch sử hội thoại trước khi trả lời.
+                    1. Luôn đặt sự hài lòng của khách hàng lên hàng đầu: nếu khách hàng đang bức xúc, chờ lâu hoặc gặp sự cố, hãy xin lỗi chân thành trước rồi mới đưa giải pháp.
                     2. Chỉ trả lời ĐÚNG TRỌNG TÂM câu hỏi hiện tại và bám sát chủ đề phiên hỗ trợ: "%s".
-                    3. Trả lời ngắn gọn, rõ ràng (2-4 câu) bằng tiếng Việt lịch sự. Không lan man.
-                    4. TUYỆT ĐỐI KHÔNG bịa đặt thông tin không có trong DỮ LIỆU ĐÃ XÁC MINH. Nếu không có dữ liệu đơn hàng cụ thể, hãy nói rõ cần nhân viên CSKH kiểm tra hoặc hỏi mã đơn hàng.
-                    5. Nếu câu hỏi KHÔNG liên quan đến hỗ trợ khách hàng/dịch vụ (lạc đề như hỏi toán, lập trình, thời tiết, chuyện phiếm...), hãy từ chối lịch sự trong 1 câu và mời khách quay lại chủ đề "%s".
+                    3. Trả lời ngắn gọn, rõ ràng (2-4 câu) bằng tiếng Việt tự nhiên, ấm áp.
+                    4. TUYỆT ĐỐI KHÔNG bịa đặt thông tin không có trong DỮ LIỆU ĐÃ XÁC MINH.
+                    5. Nếu câu hỏi lạc đề (toán, lập trình, thời tiết, chuyện phiếm...), hãy từ chối lịch sự trong 1 câu và mời khách quay lại chủ đề "%s".
 
                     DỮ LIỆU ĐÃ XÁC MINH:
                     %s
@@ -149,7 +169,7 @@ public class AiSupportService {
                     "contents", List.of(Map.of("role", "user", "parts", List.of(Map.of("text", userContent)))),
                     "generationConfig", Map.of(
                             "temperature", 0.2,
-                            "maxOutputTokens", 260
+                            "maxOutputTokens", 280
                     )
             );
 
@@ -172,30 +192,32 @@ public class AiSupportService {
 
     private String buildVerifiedFactsContext(String orderCode, OrderRecord matchedOrder) {
         StringBuilder sb = new StringBuilder();
-        sb.append("- Chính sách giao hàng: Nội thành 1–2 ngày (phí 20.000đ, miễn phí đơn từ 300.000đ); ngoại thành 2–4 ngày.\n");
-        sb.append("- Chính sách đổi trả & hoàn tiền: Đổi trả trong 7 ngày nếu lỗi kỹ thuật/giao sai; hoàn tiền qua MoMo/VNPay/Ngân hàng trong 1–3 ngày làm việc.\n");
-        sb.append("- Phương thức thanh toán hỗ trợ: COD, chuyển khoản ngân hàng, MoMo, VNPay, thẻ nội địa/quốc tế.\n");
+        sb.append("- Giao hàng: Nội thành 1–2 ngày (phí 20.000đ, miễn phí đơn từ 300.000đ); ngoại thành 2–4 ngày.\n");
+        sb.append("- Đổi trả & Bảo hành: Đổi trả miễn phí trong 7 ngày nếu lỗi/giao sai; bảo hành chính hãng 12 tháng; thiếu/sai hàng được gửi bù trong 24h.\n");
+        sb.append("- Thanh toán & Hoàn tiền: Hỗ trợ COD, chuyển khoản, MoMo, VNPay, thẻ. Hoàn tiền trong 1–3 ngày làm việc.\n");
+        sb.append("- Hóa đơn VAT & Voucher: Hỗ trợ xuất hóa đơn điện tử VAT trong 24h và áp dụng 1 mã giảm giá/đơn.\n");
         if (matchedOrder != null) {
-            sb.append("- Kết quả tra cứu mã đơn ").append(matchedOrder.code()).append(": ")
+            sb.append("- Tra cứu đơn ").append(matchedOrder.code()).append(": ")
                     .append("Trạng thái = ").append(matchedOrder.status())
                     .append("; Thời gian = ").append(matchedOrder.eta())
-                    .append("; Giá trị = ").append(matchedOrder.amount()).append(".\n");
+                    .append("; Giá trị = ").append(matchedOrder.amount())
+                    .append("; Cho phép hủy/đổi địa chỉ = ").append(matchedOrder.cancellable() ? "Có" : "Không (cần CSKH hỗ trợ)")
+                    .append(".\n");
         } else if (orderCode != null) {
-            sb.append("- Kết quả tra cứu mã đơn ").append(orderCode).append(": Chưa tìm thấy trong hệ thống tra cứu nhanh, cần nhân viên CSKH kiểm tra thêm.\n");
-        } else {
-            sb.append("- Khách hàng chưa cung cấp mã đơn hàng (ví dụ mã mẫu trong hệ thống: DH01, DH02, DH03, DH2026).\n");
+            sb.append("- Tra cứu đơn ").append(orderCode).append(": Chưa có trong kho tra cứu nhanh, cần nhân viên CSKH kiểm tra thêm.\n");
         }
         return sb.toString();
     }
 
     /**
-     * Context-aware Vietnamese CSKH reasoning & knowledge lookup engine.
+     * Trained Vietnamese CSKH reasoning & knowledge engine focused on accuracy and customer satisfaction.
      */
     String generateReasonedLocalReply(
             SupportRoom room,
             List<ChatMessage> recentMessages,
             String rawMessage,
-            String orderCode,
+            String currentOrderCode,
+            String resolvedOrderCode,
             OrderRecord matchedOrder) {
 
         String normalized = normalizeVietnamese(rawMessage);
@@ -210,99 +232,160 @@ public class AiSupportService {
                     + room.getTopic() + "\". Bạn vui lòng cho mình biết thông tin cần hỗ trợ về dịch vụ nhé!";
         }
 
-        // 2. Short greeting / closing thanks
-        if (isShortGreeting(normalized)) {
-            return "Chào " + room.getCustomerName() + ", mình là Trợ lý AI CSKH. Bạn vui lòng nêu cụ thể câu hỏi về \""
-                    + room.getTopic() + "\" để mình kiểm tra và hỗ trợ ngay nhé.";
-        }
-        if (containsAny(normalized, "cam on", "thank", "ok roi", "duoc roi", "da hieu", "tuyet voi")) {
-            return "Rất vui được hỗ trợ bạn! Nếu bạn còn cần kiểm tra thêm thông tin nào khác về \""
-                    + room.getTopic() + "\", cứ nhắn tiếp nhé.";
+        // 2. Explicit request for human agent handoff
+        if (containsAny(normalized,
+                "gap nhan vien", "nhan vien that", "nguoi that", "chuyen nhan vien",
+                "noi chuyen voi nhan vien", "ho tro vien")) {
+            return "Dạ vâng, mình đã đánh dấu ưu tiên yêu cầu của " + room.getCustomerName()
+                    + " để nhân viên CSKH trực tiếp tiếp nhận và trao đổi với bạn trong giây lát nhé!";
         }
 
-        // 3. Direct Order Lookup (either mentioned now or resolved from multi-turn context)
+        // 3. Sentiment / Empathy check for frustrated or urgent customers
+        boolean isFrustrated = containsAny(normalized,
+                "lau qua", "buc minh", "te qua", "chan qua", "kho chiu", "mat thoi gian",
+                "sao mai", "chua thay", "cham qua", "khong hai long", "that vong", "gap lam");
+        String empathyPrefix = isFrustrated
+                ? "Thành thật xin lỗi " + room.getCustomerName() + " vì trải nghiệm chưa trọn vẹn này! "
+                : "";
+
+        // 4. Short greeting / closing thanks
+        if (isShortGreeting(normalized)) {
+            return "Chào " + room.getCustomerName() + ", mình là Trợ lý AI CSKH. Bạn vui lòng cho biết câu hỏi về \""
+                    + room.getTopic() + "\" để mình kiểm tra và hỗ trợ bạn ngay nhé!";
+        }
+        if (containsAny(normalized, "cam on", "thank", "ok roi", "duoc roi", "da hieu", "tuyet voi", "hai long")) {
+            return "Rất vui được hỗ trợ " + room.getCustomerName()
+                    + "! Nếu cần kiểm tra thêm bất kỳ thông tin nào khác, bạn cứ nhắn lại hoặc bấm Kết thúc để đánh giá dịch vụ giúp mình nhé.";
+        }
+
+        // 5. Order-attribute follow-up when order is already resolved in conversation
         if (matchedOrder != null) {
-            return "Mình đã kiểm tra mã đơn #" + matchedOrder.code() + " trên hệ thống:\n"
+            if (currentOrderCode == null) {
+                if (containsAny(normalized, "huy", "doi dia chi", "sua don")) {
+                    return empathyPrefix + (matchedOrder.cancellable()
+                            ? "Đơn #" + matchedOrder.code() + " hiện đang ở trạng thái \"" + matchedOrder.status()
+                                + "\" nên vẫn hỗ trợ hủy hoặc đổi địa chỉ được ạ. Bạn nhắn rõ địa chỉ mới hoặc xác nhận hủy để nhân viên CSKH thao tác ngay nhé!"
+                            : "Đơn #" + matchedOrder.code() + " hiện ở trạng thái \"" + matchedOrder.status()
+                                + "\" nên không tự hủy trên hệ thống được ạ. Mình đã chuyển yêu cầu sang nhân viên CSKH để hỗ trợ xử lý linh hoạt cho bạn.");
+                }
+                if (containsAny(normalized, "thanh toan", "bao nhieu tien", "gia", "tien", "cod")) {
+                    return empathyPrefix + "Đơn #" + matchedOrder.code() + " có giá trị & hình thức thanh toán: **"
+                            + matchedOrder.amount() + "**. Bạn cần hỗ trợ thêm về hóa đơn hay hoàn tiền cho đơn này không ạ?";
+                }
+                if (containsAny(normalized, "khi nao", "bao gio", "may gio", "thoi gian", "toi chua", "giao chua")) {
+                    return empathyPrefix + "Thông tin thời gian dự kiến của đơn #" + matchedOrder.code() + " là: **"
+                            + matchedOrder.eta() + "** (trạng thái hiện tại: " + matchedOrder.status() + ").";
+                }
+            }
+            return empathyPrefix + "Mình đã kiểm tra đơn #" + matchedOrder.code() + " trên hệ thống:\n"
                     + "• Trạng thái: " + matchedOrder.status() + "\n"
                     + "• Thời gian: " + matchedOrder.eta() + "\n"
                     + "• Giá trị: " + matchedOrder.amount() + "\n"
-                    + "Nếu cần hỗ trợ thêm về đơn này, bạn nhắn mình hoặc chờ nhân viên CSKH xác nhận thêm nhé.";
+                    + "Bạn có cần kiểm tra thêm hoặc điều chỉnh gì cho đơn này không ạ?";
         }
 
-        // If user just provided an order code that isn't in sample DB
-        if (orderCode != null) {
-            return "Mình đã kiểm tra mã đơn #" + orderCode + " nhưng mã này chưa có trong bộ dữ liệu tra cứu nhanh. "
-                    + "Mình đã chuyển mã đơn #" + orderCode + " lên hàng đợi để nhân viên CSKH kiểm tra chi tiết và phản hồi bạn ngay.";
+        // If customer just typed an unknown order code
+        if (currentOrderCode != null) {
+            return empathyPrefix + "Mình đã tra cứu mã đơn #" + currentOrderCode
+                    + " nhưng mã này chưa hiển thị trên kho tra cứu nhanh. Mình đã ưu tiên chuyển mã #"
+                    + currentOrderCode + " cho nhân viên CSKH kiểm tra trực tiếp và phản hồi bạn ngay nhé!";
         }
 
-        // 4. Order / Delivery intent without order code
+        // 6. Order / Delivery / Cancel intent without code
         if (containsAny(normalized,
                 "don hang", "don cau", "don cua", "toi dau", "den dau", "bao gio giao",
-                "khi nao giao", "van chuyen", "ship", "giao hang", "trang thai don", "ma don", "huy don")) {
+                "khi nao giao", "van chuyen", "ship", "giao hang", "trang thai don", "ma don", "huy don", "doi dia chi")) {
             if (containsAny(normalized, "phi ship", "phi giao", "bao nhieu ngay", "mat bao lau")) {
-                return "Theo chính sách giao hàng: đơn nội thành giao trong 1–2 ngày (phí 20.000đ, miễn phí cho đơn từ 300.000đ), "
-                        + "ngoại thành từ 2–4 ngày làm việc. Bạn cần kiểm tra cụ thể đơn nào thì gửi giúp mình mã đơn nhé.";
+                return empathyPrefix + "Về vận chuyển: đơn nội thành giao trong **1–2 ngày** (phí 20.000đ, miễn phí đơn từ 300.000đ), "
+                        + "ngoại thành **2–4 ngày** làm việc. Nếu bạn muốn kiểm tra một đơn cụ thể, gửi giúp mình mã đơn (ví dụ #DH01) nhé!";
             }
             if (containsAny(normalized, "huy don", "doi dia chi", "sua don")) {
-                return "Bạn có thể hủy hoặc đổi địa chỉ khi đơn đang ở trạng thái \"Chờ xác nhận\". "
-                        + "Bạn vui lòng gửi **mã đơn hàng** (ví dụ: #DH01 hoặc #DH02) để mình kiểm tra trạng thái hiện tại ngay nhé.";
+                return empathyPrefix + "Đơn hàng ở trạng thái \"Chờ xác nhận\" sẽ hỗ trợ hủy hoặc đổi địa chỉ ngay. "
+                        + "Bạn gửi giúp mình **mã đơn hàng** (ví dụ: #DH01, #DH02) để mình kiểm tra điều kiện xử lý cho bạn nhé.";
             }
-            return "Để kiểm tra chính xác đơn hàng đang tới đâu, bạn vui lòng gửi giúp mình **mã đơn hàng** (ví dụ: #DH01, #DH02, #DH03) nhé.";
+            return empathyPrefix + "Để mình kiểm tra chính xác đơn hàng đang tới đâu, bạn vui lòng gửi giúp mình **mã đơn hàng** (ví dụ: #DH01, #DH02, #DH03) nhé!";
         }
 
-        // 5. Payment & Refund
+        // 7. Payment, Refund, Invoice & Voucher
         if (containsAny(normalized,
                 "thanh toan", "hoan tien", "tru tien", "chuyen khoan", "momo",
                 "vnpay", "zalopay", "the ngan hang", "loi thanh toan", "bi tru", "phuong thuc")) {
             if (containsAny(normalized, "hoan tien", "bao lau nhan", "mat may ngay")) {
-                return "Sau khi yêu cầu hoàn tiền được duyệt, tiền sẽ về lại ví MoMo/VNPay/thẻ ngân hàng trong **1–3 ngày làm việc**. "
-                        + "Bạn vui lòng gửi **mã đơn hàng** (ví dụ: #DH2026) để mình kiểm tra tiến độ hoàn tiền nhé.";
+                return empathyPrefix + "Tiền hoàn sau khi duyệt sẽ về lại ví MoMo/VNPay hoặc tài khoản ngân hàng trong **1–3 ngày làm việc**. "
+                        + "Bạn gửi giúp mình **mã đơn hàng** (ví dụ: #DH2026) để mình kiểm tra tiến độ hoàn tiền ngay nhé.";
             }
-            return "Hệ thống hỗ trợ thanh toán qua COD, chuyển khoản ngân hàng, MoMo, VNPay và thẻ. "
-                    + "Nếu bạn gặp lỗi bị trừ tiền nhưng chưa lên đơn, vui lòng gửi **mã đơn hoặc mã giao dịch** để mình kiểm tra đối soát ngay.";
+            if (containsAny(normalized, "tru 2 lan", "tru hai lan", "chua len don")) {
+                return empathyPrefix + "Trường hợp bị trừ tiền nhưng chưa lên đơn hoặc trừ 2 lần, hệ thống sẽ đối soát và hoàn lại khoản dư trong **1–3 ngày làm việc**. "
+                        + "Bạn gửi giúp mình **mã giao dịch hoặc 4 số cuối tài khoản/SĐT** để nhân viên ưu tiên xử lý nhé!";
+            }
+            return empathyPrefix + "Hệ thống hỗ trợ thanh toán COD, chuyển khoản, MoMo, VNPay và thẻ ngân hàng. "
+                    + "Bạn đang gặp vướng mắc ở bước thanh toán nào hay cần kiểm tra mã giao dịch nào ạ?";
         }
 
-        // 6. Return / Exchange / Warranty
-        if (containsAny(normalized, "doi tra", "tra hang", "bao hanh", "hu hong", "sai mau", "thieu hang", "bi vo")) {
-            return "Chính sách hỗ trợ **đổi trả miễn phí trong 7 ngày** nếu sản phẩm lỗi kỹ thuật, hư hỏng khi vận chuyển hoặc giao sai mẫu. "
-                    + "Bạn vui lòng gửi **mã đơn hàng** và mô tả tình trạng sản phẩm để mình ghi nhận cho nhân viên CSKH xử lý ngay.";
+        if (containsAny(normalized, "hoa don", "vat", "xuat hoa don")) {
+            return "Shop có hỗ trợ xuất **hóa đơn điện tử VAT** trong vòng 24h sau khi đơn giao thành công. "
+                    + "Bạn vui lòng gửi **mã đơn hàng + tên công ty, MST và email nhận hóa đơn** nhé!";
         }
 
-        // 7. Technical / Account issues
+        if (containsAny(normalized, "ma giam gia", "voucher", "khuyen mai", "uu dai", "freeship")) {
+            return "Mỗi đơn hàng áp dụng tối đa **1 mã giảm giá** và có thể kết hợp ưu đãi miễn phí vận chuyển (đơn từ 300.000đ). "
+                    + "Nếu bạn nhập mã báo lỗi, hãy gửi tên mã để mình kiểm tra điều kiện áp dụng giúp bạn nhé!";
+        }
+
+        // 8. Return / Exchange / Warranty / Missing Items
+        if (containsAny(normalized, "doi tra", "tra hang", "bao hanh", "hu hong", "sai mau", "thieu hang", "bi vo", "loi san pham")) {
+            if (containsAny(normalized, "thieu", "sai mau", "sai mon", "bi vo")) {
+                return empathyPrefix + "Rất xin lỗi bạn về sơ suất đóng gói này! Shop hỗ trợ **gửi bù hoặc đổi mới miễn phí trong 24h**. "
+                        + "Bạn vui lòng cung cấp **mã đơn hàng** và giữ lại ảnh kiện hàng để nhân viên CSKH xử lý ngay cho bạn nhé.";
+            }
+            if (normalized.contains("bao hanh")) {
+                return "Sản phẩm được **bảo hành chính hãng 12 tháng** theo mã đơn hàng hoặc số điện thoại mua hàng. "
+                        + "Bạn gửi giúp mình **mã đơn hàng** và tình trạng lỗi để mình hướng dẫn tiếp nhận bảo hành nhanh nhất nhé.";
+            }
+            return empathyPrefix + "Shop hỗ trợ **đổi trả miễn phí trong 7 ngày** nếu sản phẩm lỗi kỹ thuật hoặc không đúng mô tả. "
+                    + "Bạn vui lòng gửi **mã đơn hàng** để mình kiểm tra điều kiện đổi trả giúp bạn nhé!";
+        }
+
+        // 9. Technical / Account issues
         if (containsAny(normalized,
                 "dang nhap", "mat khau", "quen mat khau", "otp", "khong vao duoc",
                 "bi loi", "loi he thong", "crash", "lag", "tai khoan", "khoa tai khoan")) {
             if (normalized.contains("otp")) {
-                return "Nếu chưa nhận được mã OTP, bạn hãy kiểm tra mục tin nhắn rác/spam hoặc chờ 60 giây rồi bấm gửi lại. "
-                        + "Nếu vẫn không nhận được, bạn gửi giúp mình **SĐT/Email đăng ký** để nhân viên kỹ thuật kiểm tra nhé.";
+                return "Nếu chưa nhận được mã OTP, bạn hãy kiểm tra hộp thư rác/tin nhắn chặn hoặc chờ 60 giây rồi bấm gửi lại. "
+                        + "Nếu vẫn chưa nhận được, bạn gửi giúp mình **SĐT/Email đăng ký** để kỹ thuật viên kiểm tra ngay nhé.";
             }
-            return "Để xử lý lỗi kỹ thuật này, bạn vui lòng cho biết **thao tác bạn đang thực hiện** và **thông báo lỗi hiển thị trên màn hình** nhé.";
+            return empathyPrefix + "Để khắc phục nhanh lỗi kỹ thuật này, bạn vui lòng cho mình biết **thao tác bạn đang làm** và **thông báo lỗi hiển thị trên màn hình** nhé!";
         }
 
-        // 8. Product consultation
+        // 10. Product consultation
         if (containsAny(normalized, "tu van", "san pham", "gia bao nhieu", "con hang", "thong so", "size", "mau sac")) {
-            return "Bạn đang quan tâm đến **tên hoặc mã sản phẩm** nào và nhu cầu sử dụng ra sao ạ? "
-                    + "Bạn nhắn cụ thể để mình tư vấn đúng mẫu phù hợp nhé.";
+            return "Bạn đang quan tâm đến **tên/mã sản phẩm** nào và nhu cầu sử dụng của mình ra sao ạ? "
+                    + "Bạn chia sẻ thêm để mình tư vấn đúng mẫu phù hợp và tiết kiệm nhất cho bạn nhé.";
         }
 
-        // 9. Multi-turn context check: if previous AI message asked for order code and user sent a short unclear reply
+        // 11. Multi-turn fallback when last AI asked for order code
         if (wasLastAiAskingForOrderCode(recentMessages)) {
-            return "Mình chưa nhận diện được mã đơn hàng hợp lệ trong tin nhắn vừa rồi. "
-                    + "Bạn vui lòng nhập mã đơn theo dạng **#DH01** hoặc **DH02** để mình tra cứu giúp bạn nhé.";
+            return "Mình chưa thấy mã đơn hàng hợp lệ trong tin nhắn vừa rồi. "
+                    + "Bạn vui lòng nhập mã đơn theo dạng **#DH01** hoặc **DH02** để mình kiểm tra ngay cho bạn nhé!";
         }
 
-        // 10. Topic-anchored fallback
+        // 12. Empathetic, topic-anchored fallback
+        if (isFrustrated) {
+            return empathyPrefix + "Mình đã ghi nhận phản ánh của bạn về chủ đề \"" + room.getTopic()
+                    + "\" và đánh dấu ưu tiên xử lý. Bạn vui lòng gửi thêm **mã đơn hàng** hoặc chi tiết vấn đề để mình hỗ trợ ngay nhé!";
+        }
+
         if (topicNorm.contains("don hang")) {
             return "Mình đã tiếp nhận câu hỏi thuộc chủ đề \"" + room.getTopic()
-                    + "\". Bạn vui lòng gửi kèm **mã đơn hàng** (ví dụ: #DH01) hoặc nêu rõ vấn đề (chậm giao, hủy đơn, đổi địa chỉ) để mình kiểm tra ngay nhé.";
+                    + "\". Bạn gửi giúp mình **mã đơn hàng** (ví dụ #DH01) hoặc nêu rõ vấn đề (giao chậm, hủy đơn, đổi địa chỉ) để mình kiểm tra ngay nhé!";
         }
         if (topicNorm.contains("thanh toan")) {
             return "Mình đã tiếp nhận yêu cầu về \"" + room.getTopic()
-                    + "\". Bạn vui lòng cung cấp **mã giao dịch hoặc mã đơn hàng** để mình kiểm tra và hỗ trợ đúng trọng tâm nhé.";
+                    + "\". Bạn vui lòng gửi **mã đơn hàng hoặc mã giao dịch** để mình kiểm tra và hỗ trợ chính xác nhất nhé!";
         }
 
         return "Mình đã ghi nhận nội dung thuộc chủ đề \"" + room.getTopic()
-                + "\". Bạn vui lòng nói rõ hơn thông tin chi tiết (mã đơn hàng, mã giao dịch hoặc lỗi cụ thể) để mình kiểm tra và trả lời chính xác nhất nhé.";
+                + "\". Bạn vui lòng chia sẻ thêm chi tiết (mã đơn, mã giao dịch hoặc lỗi cụ thể) để mình kiểm tra và hỗ trợ bạn chu đáo nhất nhé!";
     }
 
     private String findOrderCodeInHistory(List<ChatMessage> recentMessages) {
@@ -367,6 +450,6 @@ public class AiSupportService {
         return decomposed.replaceAll("\\p{InCombiningDiacriticalMarks}+", "");
     }
 
-    public record OrderRecord(String code, String status, String eta, String amount) {
+    public record OrderRecord(String code, String status, String eta, String amount, boolean cancellable) {
     }
 }
