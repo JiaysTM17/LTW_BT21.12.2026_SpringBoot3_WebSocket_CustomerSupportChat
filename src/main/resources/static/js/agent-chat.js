@@ -7,6 +7,7 @@
     let typingSub = null;
     let typingTimeout = null;
     let remoteTypingClearTimer = null;
+    const renderedMessageIds = new Set();
 
     // Elements
     const agentNameInput = document.getElementById('agentNameInput');
@@ -198,6 +199,7 @@
             activeRoomPanel.classList.remove('hidden');
 
             agentMessagesContainer.innerHTML = '';
+            renderedMessageIds.clear();
             detail.messages.forEach(appendMessage);
             agentTypingIndicator.textContent = '';
             updateActiveRoomHeader(detail.room);
@@ -263,6 +265,11 @@
     }
 
     function appendMessage(msg) {
+        if (msg.id != null) {
+            if (renderedMessageIds.has(msg.id)) return;
+            renderedMessageIds.add(msg.id);
+        }
+
         const row = document.createElement('div');
         if (msg.senderRole === 'SYSTEM') {
             row.className = 'msg-row system';

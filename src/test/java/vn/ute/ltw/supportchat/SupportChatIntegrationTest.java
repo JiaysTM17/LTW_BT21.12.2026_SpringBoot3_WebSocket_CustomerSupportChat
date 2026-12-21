@@ -148,4 +148,20 @@ class SupportChatIntegrationTest {
                     .isEqualTo(HttpStatus.OK);
         }
     }
+
+    @Test
+    void validationAndNotFound_shouldReturnProperHttpStatus() {
+        ResponseEntity<String> notFoundRes = restTemplate.getForEntity(
+                "/api/support/rooms/non-existent-id",
+                String.class
+        );
+        assertThat(notFoundRes.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+
+        ResponseEntity<String> badCreateRes = restTemplate.postForEntity(
+                "/api/support/rooms",
+                new CreateRoomRequest("   ", null, "Hỗ trợ", null),
+                String.class
+        );
+        assertThat(badCreateRes.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+    }
 }

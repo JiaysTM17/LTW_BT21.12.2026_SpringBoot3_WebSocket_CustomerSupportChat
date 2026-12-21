@@ -10,6 +10,7 @@
     let typingTimeout = null;
     let remoteTypingClearTimer = null;
     let selectedRating = 0;
+    const renderedMessageIds = new Set();
 
     // Elements
     const wsStatusBadge = document.getElementById('wsStatusBadge');
@@ -103,7 +104,8 @@
             const msg = JSON.parse(frame.body);
             appendMessage(msg);
 
-            if (msg.type === 'ACCEPT' || msg.type === 'CLOSE') {
+            if (msg.type === 'ACCEPT' || msg.type === 'CLOSE' ||
+                (currentRoom && currentRoom.status === 'WAITING' && msg.senderRole === 'AGENT')) {
                 refreshRoomState(roomId);
             }
         });
@@ -165,6 +167,11 @@
     }
 
     function appendMessage(msg) {
+        if (msg.id != null) {
+            if (renderedMessageIds.has(msg.id)) return;
+            renderedMessageIds.add(msg.id);
+        }
+
         const row = document.createElement('div');
         if (msg.senderRole === 'SYSTEM') {
             row.className = 'msg-row system';
@@ -201,6 +208,7 @@
         setupSection.classList.add('hidden');
         chatSection.classList.remove('hidden');
         messagesContainer.innerHTML = '';
+        renderedMessageIds.clear();
         detail.messages.forEach(appendMessage);
         updateRoomHeader(currentRoom);
         subscribeToRoom(currentRoom.id);
