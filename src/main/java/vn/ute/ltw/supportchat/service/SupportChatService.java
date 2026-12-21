@@ -196,7 +196,7 @@ public class SupportChatService {
     private void processAiAutoReply(String roomId, String customerQuestion) {
         try {
             // Brief natural delay so the customer's own message renders first
-            Thread.sleep(300);
+            Thread.sleep(250);
 
             SupportRoom room = roomRepository.findById(roomId).orElse(null);
             if (room == null || room.getStatus() != RoomStatus.WAITING) {
@@ -204,7 +204,15 @@ public class SupportChatService {
             }
 
             messagingTemplate.convertAndSend("/topic/room." + roomId + ".typing",
-                    new TypingEventDto(roomId, AI_SENDER_NAME, SenderRole.AI, true));
+                    new TypingEventDto(roomId, "Trợ lý AI đang phân tích câu hỏi", SenderRole.AI, true));
+            Thread.sleep(600);
+
+            messagingTemplate.convertAndSend("/topic/room." + roomId + ".typing",
+                    new TypingEventDto(roomId, "Trợ lý AI đang kiểm tra dữ liệu hỗ trợ", SenderRole.AI, true));
+
+            if (!aiSupportService.isUsingExternalLlm()) {
+                Thread.sleep(650);
+            }
 
             List<ChatMessage> recentMessages = messageRepository.findByRoomIdOrderByTimestampAsc(roomId);
             String reply = aiSupportService.generateReply(room, recentMessages, customerQuestion);

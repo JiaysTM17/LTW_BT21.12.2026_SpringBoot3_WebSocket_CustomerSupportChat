@@ -114,7 +114,8 @@
             const evt = JSON.parse(frame.body);
             if (evt.senderRole === 'AGENT' || evt.senderRole === 'AI') {
                 if (evt.typing) {
-                    typingIndicator.textContent = (evt.senderName || 'Nhân viên CSKH') + ' đang nhập...';
+                    const label = evt.senderName || 'Nhân viên CSKH';
+                    typingIndicator.textContent = label.includes('đang') ? (label + '...') : (label + ' đang nhập...');
                     clearTimeout(remoteTypingClearTimer);
                     remoteTypingClearTimer = setTimeout(() => {
                         typingIndicator.textContent = '';

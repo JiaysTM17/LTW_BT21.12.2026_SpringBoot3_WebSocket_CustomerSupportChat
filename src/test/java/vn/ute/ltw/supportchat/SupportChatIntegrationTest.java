@@ -233,6 +233,20 @@ class SupportChatIntegrationTest {
         assertThat(aiOffTopicReply.senderRole()).isEqualTo(SenderRole.AI);
         assertThat(aiOffTopicReply.content()).contains("Hỗ trợ đơn hàng");
 
+        // Test order lookup for #DH01 -> AI should look up and return verified status
+        session.send("/app/chat.send/" + roomId, new ChatMessageRequest(
+                "Trương Gia Kiệt",
+                SenderRole.CUSTOMER,
+                "#DH01"
+        ));
+
+        ChatMessageDto orderCodeEcho = received.poll(5, TimeUnit.SECONDS);
+        assertThat(orderCodeEcho).isNotNull();
+        ChatMessageDto aiLookupReply = received.poll(5, TimeUnit.SECONDS);
+        assertThat(aiLookupReply).isNotNull();
+        assertThat(aiLookupReply.senderRole()).isEqualTo(SenderRole.AI);
+        assertThat(aiLookupReply.content()).contains("DH01").contains("Đang giao hàng");
+
         // Test Agent AI Suggest endpoint
         ResponseEntity<Map> suggestRes = restTemplate.postForEntity(
                 "/api/support/rooms/" + roomId + "/ai-suggest",
