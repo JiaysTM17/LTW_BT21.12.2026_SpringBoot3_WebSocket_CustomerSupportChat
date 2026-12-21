@@ -149,6 +149,7 @@ Src/
     │   │   ├── model/                             # Entity JPA (SupportRoom, ChatMessage) & Enums
     │   │   ├── repository/                        # Spring Data JPA Repositories
     │   │   └── service/
+    │   │       ├── AiSupportService.java          # Trợ lý AI phân tích tâm lý, tra cứu đơn/chính sách & Gemini API
     │   │       └── SupportChatService.java        # Nghiệp vụ tạo phòng, nhận phòng, gửi tin, đóng phiên
     │   └── resources/
     │       ├── application.properties             # Cấu hình H2, JPA, Port 8080
@@ -190,11 +191,12 @@ Src/
 - `GET /api/support/stats` — Lấy thống kê số kết nối WebSocket hiện tại.
 
 ### 3.5. Các tính năng đã xây dựng
-- **Trợ lý AI CSKH (Tự động & Đúng trọng tâm):**
-  - Tự động phản hồi qua WebSocket khi phiên đang ở trạng thái `WAITING` (chưa có nhân viên tiếp nhận), kèm chỉ báo *Trợ lý AI CSKH đang nhập...*.
-  - Tự động **nhường quyền** khi nhân viên bấm **Tiếp nhận hỗ trợ** (`ACTIVE`) để không làm gián đoạn cuộc hội thoại người thật.
-  - Hỗ trợ **Gợi ý AI** ngay trong trang Agent Desk.
-  - Kiểm soát chặt chẽ phạm vi trả lời: bám sát chủ đề phiên hỗ trợ, không bịa đặt thông tin nội bộ và lịch sự từ chối các câu hỏi lạc đề. Hỗ trợ kết nối **Gemini API** (qua biến môi trường `GEMINI_API_KEY`) hoặc tự động dùng bộ xử lý ngữ cảnh tiếng Việt tích hợp sẵn khi chạy offline.
+- **Trợ lý AI CSKH (Thấu hiểu tâm lý & Đúng trọng tâm):**
+  - Tự động phản hồi qua WebSocket khi phiên đang ở trạng thái `WAITING` (chưa có nhân viên tiếp nhận), hiển thị quy trình 2 bước: *"Trợ lý AI đang phân tích câu hỏi..."* → *"Trợ lý AI đang kiểm tra dữ liệu hỗ trợ..."*.
+  - **Nhận diện tâm lý khách hàng (`CustomerPsychology`):** Điều chỉnh giọng điệu theo 5 trạng thái (`ANXIOUS` — trấn an khi lo mất tiền/bảo mật; `FRUSTRATED` — xin lỗi chân thành khi bức xúc; `URGENT` — trả lời ngắn gọn, ưu tiên khẩn; `HESITANT` — tư vấn nhẹ nhàng kèm cam kết đổi trả 7 ngày; `POSITIVE` — cảm ơn & mời đánh giá) và tự động gắn cờ `[ƯU TIÊN - AI]` trên bảng điều khiển nhân viên.
+  - **Tra cứu & Ghi nhớ ngữ cảnh đa lượt:** Tích hợp kho đơn hàng mẫu (`#DH01`, `#DH02`, `#DH03`, `#DH2026`) và chính sách CSKH (phí ship, đổi trả 7 ngày, bảo hành 12 tháng, hoàn tiền 1–3 ngày, hóa đơn VAT, voucher, OTP); ghi nhớ mã đơn qua nhiều lượt hỏi.
+  - Tự động **nhường quyền** khi nhân viên bấm **Tiếp nhận hỗ trợ** (`ACTIVE`), đồng thời cung cấp nút **Gợi ý AI** ngay trong trang Agent Desk.
+  - Kiểm soát chặt chẽ phạm vi trả lời: bám sát chủ đề phiên hỗ trợ, không bịa đặt thông tin nội bộ và lịch sự từ chối các câu hỏi lạc đề. Hỗ trợ kết nối **Gemini API** (`gemini-2.5-flash` qua biến môi trường `GEMINI_API_KEY`) hoặc tự động dùng bộ xử lý ngữ cảnh tiếng Việt tích hợp sẵn khi chạy offline.
 - **Phía Khách hàng (`/`):**
   - Điền thông tin (Tên, SĐT/Email), chọn nhanh chủ đề hỗ trợ và nhập câu hỏi ban đầu.
   - Trò chuyện thời gian thực với nhân viên CSKH, hiển thị trạng thái kết nối WebSocket và trạng thái phiên (`ĐANG CHỜ`, `ĐANG HỖ TRỢ`, `ĐÃ KẾT THÚC`).
@@ -234,6 +236,7 @@ Trên macOS / Linux:
 
 ### 3. Kịch bản Demo nhanh
 1. Mở trình duyệt tab 1 truy cập `http://localhost:8080/agent` (đóng vai Nhân viên CSKH).
-2. Mở trình duyệt tab 2 truy cập `http://localhost:8080/` (đóng vai Khách hàng), nhập tên và gửi yêu cầu hỗ trợ.
-3. Quan sát bên tab **Agent Desk**: phiên mới xuất hiện ngay lập tức ở trạng thái `CHỜ`, bấm vào phiên và chọn **Tiếp nhận hỗ trợ**.
-4. Nhắn tin qua lại giữa 2 tab để kiểm chứng truyền tin nhắn real-time, typing indicator, kết thúc phiên và đánh giá 5 sao.
+2. Mở trình duyệt tab 2 truy cập `http://localhost:8080/` (đóng vai Khách hàng), nhập tên và gửi yêu cầu hỗ trợ (ví dụ thử hỏi trạng thái đơn `#DH01`).
+3. Quan sát **Trợ lý AI CSKH** hiển thị trạng thái phân tích → kiểm tra dữ liệu và tự động tra cứu trả lời đơn `#DH01` trong khi phiên đang ở trạng thái `CHỜ`.
+4. Quan sát bên tab **Agent Desk**: phiên mới xuất hiện ngay lập tức ở trạng thái `CHỜ`, bấm vào phiên và chọn **Tiếp nhận hỗ trợ** (có thể bấm **Gợi ý AI** để tạo nhanh câu trả lời).
+5. Nhắn tin qua lại giữa 2 tab để kiểm chứng truyền tin nhắn real-time, typing indicator, kết thúc phiên và đánh giá 5 sao.
