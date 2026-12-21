@@ -274,6 +274,18 @@ class SupportChatIntegrationTest {
         assertThat(aiHandoffReply.senderRole()).isEqualTo(SenderRole.AI);
         assertThat(aiHandoffReply.content()).contains("ưu tiên");
 
+        // Test anxious customer psychology ("sợ mất tiền") -> AI reassures first
+        session.send("/app/chat.send/" + roomId, new ChatMessageRequest(
+                "Trương Gia Kiệt",
+                SenderRole.CUSTOMER,
+                "Tôi bị trừ tiền 2 lần sợ mất tiền quá"
+        ));
+        assertThat(received.poll(5, TimeUnit.SECONDS)).isNotNull();
+        ChatMessageDto aiAnxiousReply = received.poll(5, TimeUnit.SECONDS);
+        assertThat(aiAnxiousReply).isNotNull();
+        assertThat(aiAnxiousReply.senderRole()).isEqualTo(SenderRole.AI);
+        assertThat(aiAnxiousReply.content()).contains("yên tâm").contains("1–3 ngày làm việc");
+
         // Test Agent AI Suggest endpoint
         ResponseEntity<Map> suggestRes = restTemplate.postForEntity(
                 "/api/support/rooms/" + roomId + "/ai-suggest",

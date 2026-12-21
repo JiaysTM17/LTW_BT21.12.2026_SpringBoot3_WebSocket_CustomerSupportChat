@@ -238,7 +238,8 @@ public class SupportChatService {
                     reply.trim()
             ));
 
-            latestRoom.setLastMessagePreview("[AI] " + truncatePreview(reply.trim()));
+            String previewPrefix = aiSupportService.needsPriorityAttention(customerQuestion) ? "[ƯU TIÊN - AI] " : "[AI] ";
+            latestRoom.setLastMessagePreview(previewPrefix + truncatePreview(reply.trim()));
             latestRoom.setUpdatedAt(Instant.now());
             latestRoom = roomRepository.save(latestRoom);
 
