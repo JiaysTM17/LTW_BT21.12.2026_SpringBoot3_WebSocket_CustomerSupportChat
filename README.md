@@ -185,10 +185,16 @@ Src/
 - `GET /api/support/rooms?status=...` — Lấy danh sách phiên hỗ trợ (lọc theo `WAITING`, `ACTIVE`, `CLOSED`).
 - `GET /api/support/rooms/{roomId}` — Lấy thông tin chi tiết phòng và toàn bộ lịch sử tin nhắn.
 - `POST /api/support/rooms/{roomId}/read` — Đánh dấu đã đọc tin nhắn cho nhân viên.
+- `POST /api/support/rooms/{roomId}/ai-suggest` — Tạo gợi ý câu trả lời ngắn gọn, đúng trọng tâm bằng AI cho nhân viên CSKH.
 - `POST /api/support/rooms/{roomId}/rating` — Khách hàng gửi đánh giá (1–5 sao) sau khi kết thúc phiên.
 - `GET /api/support/stats` — Lấy thống kê số kết nối WebSocket hiện tại.
 
 ### 3.5. Các tính năng đã xây dựng
+- **Trợ lý AI CSKH (Tự động & Đúng trọng tâm):**
+  - Tự động phản hồi qua WebSocket khi phiên đang ở trạng thái `WAITING` (chưa có nhân viên tiếp nhận), kèm chỉ báo *Trợ lý AI CSKH đang nhập...*.
+  - Tự động **nhường quyền** khi nhân viên bấm **Tiếp nhận hỗ trợ** (`ACTIVE`) để không làm gián đoạn cuộc hội thoại người thật.
+  - Hỗ trợ **Gợi ý AI** ngay trong trang Agent Desk.
+  - Kiểm soát chặt chẽ phạm vi trả lời: bám sát chủ đề phiên hỗ trợ, không bịa đặt thông tin nội bộ và lịch sự từ chối các câu hỏi lạc đề. Hỗ trợ kết nối **Gemini API** (qua biến môi trường `GEMINI_API_KEY`) hoặc tự động dùng bộ xử lý ngữ cảnh tiếng Việt tích hợp sẵn khi chạy offline.
 - **Phía Khách hàng (`/`):**
   - Điền thông tin (Tên, SĐT/Email), chọn nhanh chủ đề hỗ trợ và nhập câu hỏi ban đầu.
   - Trò chuyện thời gian thực với nhân viên CSKH, hiển thị trạng thái kết nối WebSocket và trạng thái phiên (`ĐANG CHỜ`, `ĐANG HỖ TRỢ`, `ĐÃ KẾT THÚC`).

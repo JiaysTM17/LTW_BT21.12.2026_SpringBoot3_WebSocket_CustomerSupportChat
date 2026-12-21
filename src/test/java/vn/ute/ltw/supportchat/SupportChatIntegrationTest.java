@@ -164,4 +164,86 @@ class SupportChatIntegrationTest {
         );
         assertThat(badCreateRes.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
     }
+
+    @Test
+    void aiAssistant_shouldAutoReplyOnTopicInWaitingRoom_andSupportAgentSuggest() throws Exception {
+        CreateRoomRequest createReq = new CreateRoomRequest(
+                "Trương Gia Kiệt",
+                "0909000111",
+                "Hỗ trợ đơn hàng",
+                "Đơn cảu tui tới đâu rồi"
+        );
+        ResponseEntity<RoomDetailDto> createRes = restTemplate.postForEntity(
+                "/api/support/rooms",
+                createReq,
+                RoomDetailDto.class
+        );
+        assertThat(createRes.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        String roomId = createRes.getBody().room().id();
+
+        WebSocketStompClient stompClient = new WebSocketStompClient(
+                new SockJsClient(List.of(new WebSocketTransport(new StandardWebSocketClient())))
+        );
+        MappingJackson2MessageConverter converter = new MappingJackson2MessageConverter();
+        converter.setObjectMapper(objectMapper);
+        stompClient.setMessageConverter(converter);
+
+        StompSession session = stompClient.connectAsync("ws://localhost:" + port + "/ws-support", new StompSessionHandlerAdapter() {})
+                .get(5, TimeUnit.SECONDS);
+
+        BlockingQueue<ChatMessageDto> received = new LinkedBlockingQueue<>();
+        session.subscribe("/topic/room." + roomId, new StompFrameHandler() {
+            @Override
+            public Type getPayloadType(StompHeaders headers) {
+                return ChatMessageDto.class;
+            }
+
+            @Override
+            public void handleFrame(StompHeaders headers, Object payload) {
+                received.offer((ChatMessageDto) payload);
+            }
+        });
+
+        // Wait for async AI reply to the initial message or send an off-topic message
+        ChatMessageDto aiOrderReply = received.poll(5, TimeUnit.SECONDS);
+        if (aiOrderReply == null) {
+            // If initial async reply finished before subscription, check DB via REST
+            ResponseEntity<RoomDetailDto> detailRes = restTemplate.getForEntity("/api/support/rooms/" + roomId, RoomDetailDto.class);
+            assertThat(detailRes.getBody()).isNotNull();
+            assertThat(detailRes.getBody().messages())
+                    .anyMatch(m -> m.senderRole() == SenderRole.AI && m.content().contains("mã đơn hàng"));
+        } else {
+            assertThat(aiOrderReply.senderRole()).isEqualTo(SenderRole.AI);
+            assertThat(aiOrderReply.content()).contains("mã đơn hàng");
+        }
+
+        // Test off-topic question -> AI should stay on-topic and decline politely
+        session.send("/app/chat.send/" + roomId, new ChatMessageRequest(
+                "Trương Gia Kiệt",
+                SenderRole.CUSTOMER,
+                "Hôm nay thời tiết thế nào, giải toán giúp tôi"
+        ));
+
+        ChatMessageDto customerEcho = received.poll(5, TimeUnit.SECONDS);
+        assertThat(customerEcho).isNotNull();
+        assertThat(customerEcho.senderRole()).isEqualTo(SenderRole.CUSTOMER);
+
+        ChatMessageDto aiOffTopicReply = received.poll(5, TimeUnit.SECONDS);
+        assertThat(aiOffTopicReply).isNotNull();
+        assertThat(aiOffTopicReply.senderRole()).isEqualTo(SenderRole.AI);
+        assertThat(aiOffTopicReply.content()).contains("Hỗ trợ đơn hàng");
+
+        // Test Agent AI Suggest endpoint
+        ResponseEntity<Map> suggestRes = restTemplate.postForEntity(
+                "/api/support/rooms/" + roomId + "/ai-suggest",
+                null,
+                Map.class
+        );
+        assertThat(suggestRes.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(suggestRes.getBody()).isNotNull();
+        assertThat(suggestRes.getBody().get("suggestion").toString()).isNotBlank();
+
+        session.disconnect();
+        stompClient.stop();
+    }
 }

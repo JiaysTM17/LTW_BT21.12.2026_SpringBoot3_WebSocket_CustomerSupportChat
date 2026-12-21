@@ -33,6 +33,7 @@
     const agentInputArea = document.getElementById('agentInputArea');
     const agentSendForm = document.getElementById('agentSendForm');
     const agentMessageInput = document.getElementById('agentMessageInput');
+    const aiSuggestBtn = document.getElementById('aiSuggestBtn');
 
     // Filter tabs
     document.querySelectorAll('#filterTabs .filter-tab').forEach(tab => {
@@ -275,6 +276,8 @@
             row.className = 'msg-row system';
         } else if (msg.senderRole === 'AGENT') {
             row.className = 'msg-row own agent-own';
+        } else if (msg.senderRole === 'AI') {
+            row.className = 'msg-row other ai';
         } else {
             row.className = 'msg-row other';
         }
@@ -282,7 +285,13 @@
         if (msg.senderRole !== 'SYSTEM') {
             const meta = document.createElement('div');
             meta.className = 'msg-meta';
-            meta.textContent = msg.senderName + ' • ' + formatTime(msg.timestamp);
+            if (msg.senderRole === 'AI') {
+                const tag = document.createElement('span');
+                tag.className = 'ai-tag';
+                tag.textContent = 'AI';
+                meta.appendChild(tag);
+            }
+            meta.appendChild(document.createTextNode(msg.senderName + ' • ' + formatTime(msg.timestamp)));
             row.appendChild(meta);
         }
 
@@ -314,6 +323,30 @@
         stompClient.send('/app/chat.close/' + selectedRoomId, {}, JSON.stringify({
             closedBy: getAgentName()
         }));
+    });
+
+    aiSuggestBtn.addEventListener('click', async () => {
+        if (!selectedRoomId) return;
+        aiSuggestBtn.disabled = true;
+        const originalText = aiSuggestBtn.textContent;
+        aiSuggestBtn.textContent = 'Đang tạo...';
+        try {
+            const res = await fetch('/api/support/rooms/' + selectedRoomId + '/ai-suggest', {
+                method: 'POST'
+            });
+            if (res.ok) {
+                const data = await res.json();
+                if (data.suggestion) {
+                    agentMessageInput.value = data.suggestion;
+                    agentMessageInput.focus();
+                }
+            }
+        } catch (err) {
+            console.error('Failed to get AI suggestion', err);
+        } finally {
+            aiSuggestBtn.textContent = originalText;
+            aiSuggestBtn.disabled = false;
+        }
     });
 
     agentSendForm.addEventListener('submit', (e) => {

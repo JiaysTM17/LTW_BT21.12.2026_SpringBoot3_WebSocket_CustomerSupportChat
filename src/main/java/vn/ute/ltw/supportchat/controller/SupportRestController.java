@@ -46,6 +46,11 @@ public class SupportRestController {
         return supportChatService.markRoomReadByAgent(roomId);
     }
 
+    @PostMapping("/rooms/{roomId}/ai-suggest")
+    public Map<String, String> suggestAiReply(@PathVariable String roomId) {
+        return supportChatService.suggestReplyForAgent(roomId);
+    }
+
     @PostMapping("/rooms/{roomId}/rating")
     public SupportRoomDto submitRating(
             @PathVariable String roomId,

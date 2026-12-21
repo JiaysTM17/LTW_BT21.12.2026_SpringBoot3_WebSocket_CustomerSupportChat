@@ -112,13 +112,13 @@
 
         typingSub = stompClient.subscribe('/topic/room.' + roomId + '.typing', (frame) => {
             const evt = JSON.parse(frame.body);
-            if (evt.senderRole === 'AGENT') {
+            if (evt.senderRole === 'AGENT' || evt.senderRole === 'AI') {
                 if (evt.typing) {
                     typingIndicator.textContent = (evt.senderName || 'Nhân viên CSKH') + ' đang nhập...';
                     clearTimeout(remoteTypingClearTimer);
                     remoteTypingClearTimer = setTimeout(() => {
                         typingIndicator.textContent = '';
-                    }, 2500);
+                    }, 3500);
                 } else {
                     typingIndicator.textContent = '';
                 }
@@ -177,6 +177,8 @@
             row.className = 'msg-row system';
         } else if (msg.senderRole === 'CUSTOMER') {
             row.className = 'msg-row own';
+        } else if (msg.senderRole === 'AI') {
+            row.className = 'msg-row other ai';
         } else {
             row.className = 'msg-row other';
         }
@@ -184,7 +186,13 @@
         if (msg.senderRole !== 'SYSTEM') {
             const meta = document.createElement('div');
             meta.className = 'msg-meta';
-            meta.textContent = msg.senderName + ' • ' + formatTime(msg.timestamp);
+            if (msg.senderRole === 'AI') {
+                const tag = document.createElement('span');
+                tag.className = 'ai-tag';
+                tag.textContent = 'AI';
+                meta.appendChild(tag);
+            }
+            meta.appendChild(document.createTextNode(msg.senderName + ' • ' + formatTime(msg.timestamp)));
             row.appendChild(meta);
         }
 

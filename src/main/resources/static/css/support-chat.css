@@ -414,6 +414,24 @@ textarea.form-control {
     border-bottom-left-radius: 4px;
 }
 
+.msg-row.ai .msg-bubble {
+    background: #eef2ff;
+    border-color: #c7d2fe;
+    color: #1e1b4b;
+}
+
+.ai-tag {
+    display: inline-block;
+    background: #4f46e5;
+    color: #fff;
+    font-size: 10px;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 4px;
+    margin-right: 4px;
+    vertical-align: middle;
+}
+
 .msg-row.system .msg-bubble {
     background: #e2e8f0;
     color: #334155;

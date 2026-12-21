@@ -1,9 +1,13 @@
 package vn.ute.ltw.supportchat.service;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.server.ResponseStatusException;
 import vn.ute.ltw.supportchat.dto.*;
 import vn.ute.ltw.supportchat.model.*;
@@ -12,21 +16,29 @@ import vn.ute.ltw.supportchat.repository.SupportRoomRepository;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 
 @Service
 public class SupportChatService {
 
+    private static final Logger log = LoggerFactory.getLogger(SupportChatService.class);
+    private static final String AI_SENDER_NAME = "Trợ lý AI CSKH";
+
     private final SupportRoomRepository roomRepository;
     private final ChatMessageRepository messageRepository;
     private final SimpMessagingTemplate messagingTemplate;
+    private final AiSupportService aiSupportService;
 
     public SupportChatService(
             SupportRoomRepository roomRepository,
             ChatMessageRepository messageRepository,
-            SimpMessagingTemplate messagingTemplate) {
+            SimpMessagingTemplate messagingTemplate,
+            AiSupportService aiSupportService) {
         this.roomRepository = roomRepository;
         this.messageRepository = messageRepository;
         this.messagingTemplate = messagingTemplate;
+        this.aiSupportService = aiSupportService;
     }
 
     @Transactional
@@ -55,7 +67,7 @@ public class SupportChatService {
                 MessageType.SYSTEM,
                 "Phiên hỗ trợ #" + room.getId().substring(0, 8).toUpperCase()
                         + " đã được tạo cho chủ đề \"" + room.getTopic()
-                        + "\". Vui lòng chờ nhân viên CSKH tiếp nhận trong giây lát."
+                        + "\". Trợ lý AI sẽ hỗ trợ ngay trong khi chờ nhân viên CSKH."
         ));
 
         List<ChatMessageDto> messages = new java.util.ArrayList<>();
@@ -70,6 +82,7 @@ public class SupportChatService {
                     initialMsg
             ));
             messages.add(ChatMessageDto.fromEntity(firstMsg));
+            scheduleAiAutoReplyAfterCommit(room.getId(), initialMsg);
         }
 
         SupportRoomDto roomDto = SupportRoomDto.fromEntity(room);
@@ -136,7 +149,98 @@ public class SupportChatService {
         ChatMessageDto messageDto = ChatMessageDto.fromEntity(saved);
         messagingTemplate.convertAndSend("/topic/room." + roomId, messageDto);
         broadcastRoomUpdate(SupportRoomDto.fromEntity(updatedRoom));
+
+        // Trigger AI auto-reply only while waiting for a human agent
+        if (role == SenderRole.CUSTOMER && updatedRoom.getStatus() == RoomStatus.WAITING) {
+            scheduleAiAutoReplyAfterCommit(roomId, content);
+        }
+
         return messageDto;
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, String> suggestReplyForAgent(String roomId) {
+        SupportRoom room = findRoomOrThrow(roomId);
+        List<ChatMessage> history = messageRepository.findByRoomIdOrderByTimestampAsc(roomId);
+        String lastCustomerMsg = "";
+        for (int i = history.size() - 1; i >= 0; i--) {
+            if (history.get(i).getSenderRole() == SenderRole.CUSTOMER) {
+                lastCustomerMsg = history.get(i).getContent();
+                break;
+            }
+        }
+        if (lastCustomerMsg.isEmpty()) {
+            lastCustomerMsg = "Khách hàng cần hỗ trợ chủ đề " + room.getTopic();
+        }
+        String suggestion = aiSupportService.generateReply(room, history, lastCustomerMsg);
+        return Map.of("suggestion", suggestion != null ? suggestion : "");
+    }
+
+    private void scheduleAiAutoReplyAfterCommit(String roomId, String customerQuestion) {
+        if (!aiSupportService.isAiEnabled()) {
+            return;
+        }
+        Runnable task = () -> CompletableFuture.runAsync(() -> processAiAutoReply(roomId, customerQuestion));
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    task.run();
+                }
+            });
+        } else {
+            task.run();
+        }
+    }
+
+    private void processAiAutoReply(String roomId, String customerQuestion) {
+        try {
+            // Brief natural delay so the customer's own message renders first
+            Thread.sleep(300);
+
+            SupportRoom room = roomRepository.findById(roomId).orElse(null);
+            if (room == null || room.getStatus() != RoomStatus.WAITING) {
+                return;
+            }
+
+            messagingTemplate.convertAndSend("/topic/room." + roomId + ".typing",
+                    new TypingEventDto(roomId, AI_SENDER_NAME, SenderRole.AI, true));
+
+            List<ChatMessage> recentMessages = messageRepository.findByRoomIdOrderByTimestampAsc(roomId);
+            String reply = aiSupportService.generateReply(room, recentMessages, customerQuestion);
+
+            messagingTemplate.convertAndSend("/topic/room." + roomId + ".typing",
+                    new TypingEventDto(roomId, AI_SENDER_NAME, SenderRole.AI, false));
+
+            if (reply == null || reply.isBlank()) {
+                return;
+            }
+
+            // Re-check status in case a human agent accepted while AI was generating
+            SupportRoom latestRoom = roomRepository.findById(roomId).orElse(null);
+            if (latestRoom == null || latestRoom.getStatus() != RoomStatus.WAITING) {
+                return;
+            }
+
+            ChatMessage aiMsg = messageRepository.save(new ChatMessage(
+                    roomId,
+                    AI_SENDER_NAME,
+                    SenderRole.AI,
+                    MessageType.CHAT,
+                    reply.trim()
+            ));
+
+            latestRoom.setLastMessagePreview("[AI] " + truncatePreview(reply.trim()));
+            latestRoom.setUpdatedAt(Instant.now());
+            latestRoom = roomRepository.save(latestRoom);
+
+            messagingTemplate.convertAndSend("/topic/room." + roomId, ChatMessageDto.fromEntity(aiMsg));
+            broadcastRoomUpdate(SupportRoomDto.fromEntity(latestRoom));
+        } catch (Exception ex) {
+            log.warn("Failed to process AI auto-reply for room {}: {}", roomId, ex.getMessage());
+            messagingTemplate.convertAndSend("/topic/room." + roomId + ".typing",
+                    new TypingEventDto(roomId, AI_SENDER_NAME, SenderRole.AI, false));
+        }
     }
 
     @Transactional
