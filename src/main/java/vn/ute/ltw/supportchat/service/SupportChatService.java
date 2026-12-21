@@ -1,0 +1,246 @@
+package vn.ute.ltw.supportchat.service;
+
+import org.springframework.http.HttpStatus;
+import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+import vn.ute.ltw.supportchat.dto.*;
+import vn.ute.ltw.supportchat.model.*;
+import vn.ute.ltw.supportchat.repository.ChatMessageRepository;
+import vn.ute.ltw.supportchat.repository.SupportRoomRepository;
+
+import java.time.Instant;
+import java.util.List;
+
+@Service
+public class SupportChatService {
+
+    private final SupportRoomRepository roomRepository;
+    private final ChatMessageRepository messageRepository;
+    private final SimpMessagingTemplate messagingTemplate;
+
+    public SupportChatService(
+            SupportRoomRepository roomRepository,
+            ChatMessageRepository messageRepository,
+            SimpMessagingTemplate messagingTemplate) {
+        this.roomRepository = roomRepository;
+        this.messageRepository = messageRepository;
+        this.messagingTemplate = messagingTemplate;
+    }
+
+    @Transactional
+    public RoomDetailDto createRoom(CreateRoomRequest request) {
+        SupportRoom room = new SupportRoom();
+        room.setCustomerName(request.customerName().trim());
+        room.setCustomerContact(request.customerContact() != null ? request.customerContact().trim() : null);
+        room.setTopic(request.topic().trim());
+        room.setStatus(RoomStatus.WAITING);
+
+        String initialMsg = request.initialMessage() != null ? request.initialMessage().trim() : "";
+        if (!initialMsg.isEmpty()) {
+            room.setLastMessagePreview(truncatePreview(initialMsg));
+            room.setUnreadForAgent(1);
+        } else {
+            room.setLastMessagePreview("Yêu cầu hỗ trợ mới: " + room.getTopic());
+            room.setUnreadForAgent(1);
+        }
+
+        room = roomRepository.save(room);
+
+        ChatMessage welcomeMsg = messageRepository.save(new ChatMessage(
+                room.getId(),
+                "Hệ thống",
+                SenderRole.SYSTEM,
+                MessageType.SYSTEM,
+                "Phiên hỗ trợ #" + room.getId().substring(0, 8).toUpperCase()
+                        + " đã được tạo cho chủ đề \"" + room.getTopic()
+                        + "\". Vui lòng chờ nhân viên CSKH tiếp nhận trong giây lát."
+        ));
+
+        List<ChatMessageDto> messages = new java.util.ArrayList<>();
+        messages.add(ChatMessageDto.fromEntity(welcomeMsg));
+
+        if (!initialMsg.isEmpty()) {
+            ChatMessage firstMsg = messageRepository.save(new ChatMessage(
+                    room.getId(),
+                    room.getCustomerName(),
+                    SenderRole.CUSTOMER,
+                    MessageType.CHAT,
+                    initialMsg
+            ));
+            messages.add(ChatMessageDto.fromEntity(firstMsg));
+        }
+
+        SupportRoomDto roomDto = SupportRoomDto.fromEntity(room);
+        broadcastRoomUpdate(roomDto);
+
+        return new RoomDetailDto(roomDto, messages);
+    }
+
+    @Transactional(readOnly = true)
+    public List<SupportRoomDto> getAllRooms(RoomStatus status) {
+        List<SupportRoom> rooms = (status == null)
+                ? roomRepository.findAllByOrderByUpdatedAtDesc()
+                : roomRepository.findByStatusOrderByUpdatedAtDesc(status);
+        return rooms.stream().map(SupportRoomDto::fromEntity).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public RoomDetailDto getRoomDetail(String roomId) {
+        SupportRoom room = findRoomOrThrow(roomId);
+        List<ChatMessageDto> messages = messageRepository.findByRoomIdOrderByTimestampAsc(roomId)
+                .stream()
+                .map(ChatMessageDto::fromEntity)
+                .toList();
+        return new RoomDetailDto(SupportRoomDto.fromEntity(room), messages);
+    }
+
+    @Transactional
+    public ChatMessageDto sendMessage(String roomId, ChatMessageRequest request) {
+        if (request == null || request.content() == null || request.content().trim().isEmpty()) {
+            return null;
+        }
+        SupportRoom room = findRoomOrThrow(roomId);
+        if (room.getStatus() == RoomStatus.CLOSED) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Phiên hỗ trợ đã kết thúc.");
+        }
+
+        SenderRole role = request.senderRole() != null ? request.senderRole() : SenderRole.CUSTOMER;
+        String senderName = (request.senderName() != null && !request.senderName().trim().isEmpty())
+                ? request.senderName().trim()
+                : (role == SenderRole.AGENT ? "Nhân viên CSKH" : room.getCustomerName());
+        String content = request.content().trim();
+
+        ChatMessage saved = messageRepository.save(new ChatMessage(
+                roomId,
+                senderName,
+                role,
+                MessageType.CHAT,
+                content
+        ));
+
+        room.setLastMessagePreview(truncatePreview(content));
+        room.setUpdatedAt(Instant.now());
+        if (role == SenderRole.CUSTOMER) {
+            room.setUnreadForAgent(room.getUnreadForAgent() + 1);
+        } else if (role == SenderRole.AGENT) {
+            room.setUnreadForAgent(0);
+            if (room.getStatus() == RoomStatus.WAITING) {
+                room.setStatus(RoomStatus.ACTIVE);
+                room.setAgentName(senderName);
+            }
+        }
+        SupportRoom updatedRoom = roomRepository.save(room);
+
+        ChatMessageDto messageDto = ChatMessageDto.fromEntity(saved);
+        messagingTemplate.convertAndSend("/topic/room." + roomId, messageDto);
+        broadcastRoomUpdate(SupportRoomDto.fromEntity(updatedRoom));
+        return messageDto;
+    }
+
+    @Transactional
+    public SupportRoomDto acceptRoom(String roomId, String agentName) {
+        SupportRoom room = findRoomOrThrow(roomId);
+        if (room.getStatus() == RoomStatus.CLOSED) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Phiên hỗ trợ đã đóng.");
+        }
+
+        String resolvedAgent = (agentName != null && !agentName.trim().isEmpty())
+                ? agentName.trim()
+                : "Nhân viên CSKH";
+
+        boolean wasWaiting = room.getStatus() == RoomStatus.WAITING;
+        room.setStatus(RoomStatus.ACTIVE);
+        room.setAgentName(resolvedAgent);
+        room.setUnreadForAgent(0);
+        room.setUpdatedAt(Instant.now());
+        room = roomRepository.save(room);
+
+        if (wasWaiting) {
+            ChatMessage sysMsg = messageRepository.save(new ChatMessage(
+                    roomId,
+                    "Hệ thống",
+                    SenderRole.SYSTEM,
+                    MessageType.ACCEPT,
+                    "Nhân viên " + resolvedAgent + " đã tiếp nhận và tham gia hỗ trợ."
+            ));
+            messagingTemplate.convertAndSend("/topic/room." + roomId, ChatMessageDto.fromEntity(sysMsg));
+        }
+
+        SupportRoomDto dto = SupportRoomDto.fromEntity(room);
+        broadcastRoomUpdate(dto);
+        return dto;
+    }
+
+    @Transactional
+    public SupportRoomDto markRoomReadByAgent(String roomId) {
+        SupportRoom room = findRoomOrThrow(roomId);
+        if (room.getUnreadForAgent() > 0) {
+            room.setUnreadForAgent(0);
+            room = roomRepository.save(room);
+            SupportRoomDto dto = SupportRoomDto.fromEntity(room);
+            broadcastRoomUpdate(dto);
+            return dto;
+        }
+        return SupportRoomDto.fromEntity(room);
+    }
+
+    @Transactional
+    public SupportRoomDto closeRoom(String roomId, String closedBy) {
+        SupportRoom room = findRoomOrThrow(roomId);
+        if (room.getStatus() == RoomStatus.CLOSED) {
+            return SupportRoomDto.fromEntity(room);
+        }
+
+        Instant now = Instant.now();
+        room.setStatus(RoomStatus.CLOSED);
+        room.setClosedAt(now);
+        room.setUpdatedAt(now);
+        room.setUnreadForAgent(0);
+        room = roomRepository.save(room);
+
+        String actor = (closedBy != null && !closedBy.trim().isEmpty()) ? closedBy.trim() : "Hệ thống";
+        ChatMessage sysMsg = messageRepository.save(new ChatMessage(
+                roomId,
+                "Hệ thống",
+                SenderRole.SYSTEM,
+                MessageType.CLOSE,
+                "Phiên hỗ trợ đã được kết thúc bởi " + actor + ". Cảm ơn quý khách đã sử dụng dịch vụ!"
+        ));
+
+        messagingTemplate.convertAndSend("/topic/room." + roomId, ChatMessageDto.fromEntity(sysMsg));
+        SupportRoomDto dto = SupportRoomDto.fromEntity(room);
+        broadcastRoomUpdate(dto);
+        return dto;
+    }
+
+    @Transactional
+    public SupportRoomDto submitRating(String roomId, RatingRequest request) {
+        SupportRoom room = findRoomOrThrow(roomId);
+        room.setRating(request.rating());
+        room.setFeedback(request.feedback() != null ? request.feedback().trim() : null);
+        room.setUpdatedAt(Instant.now());
+        room = roomRepository.save(room);
+
+        SupportRoomDto dto = SupportRoomDto.fromEntity(room);
+        broadcastRoomUpdate(dto);
+        return dto;
+    }
+
+    private SupportRoom findRoomOrThrow(String roomId) {
+        return roomRepository.findById(roomId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy phiên hỗ trợ."));
+    }
+
+    private void broadcastRoomUpdate(SupportRoomDto roomDto) {
+        messagingTemplate.convertAndSend("/topic/agent/rooms", roomDto);
+    }
+
+    private String truncatePreview(String text) {
+        if (text.length() <= 80) {
+            return text;
+        }
+        return text.substring(0, 77) + "...";
+    }
+}

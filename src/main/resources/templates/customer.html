@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hỗ trợ Khách hàng Trực tuyến — WebSocket Chat</title>
+    <link rel="stylesheet" th:href="@{/css/support-chat.css}">
+</head>
+<body>
+<header class="topbar">
+    <div class="brand">
+        <div class="brand-icon">CS</div>
+        <div>
+            <h1>Trung tâm Hỗ trợ Khách hàng</h1>
+            <p>Kết nối thời gian thực qua WebSocket (STOMP + SockJS)</p>
+        </div>
+    </div>
+    <div class="topbar-actions">
+        <span id="wsStatusBadge" class="conn-badge">
+            <span class="conn-dot"></span>
+            <span id="wsStatusText">Đang kết nối...</span>
+        </span>
+        <a href="/agent" target="_blank" class="btn btn-outline btn-sm">Mở trang Nhân viên CSKH</a>
+    </div>
+</header>
+
+<main class="customer-container">
+    <!-- Step 1: Start Support Session Form -->
+    <section id="setupSection" class="card setup-card">
+        <div class="setup-header">
+            <h2>Bắt đầu phiên hỗ trợ trực tuyến</h2>
+            <p>Điền thông tin bên dưới để kết nối ngay với nhân viên chăm sóc khách hàng.</p>
+        </div>
+
+        <form id="createRoomForm">
+            <div class="form-grid">
+                <div class="form-group">
+                    <label for="customerName">Họ và tên <span style="color: var(--danger);">*</span></label>
+                    <input type="text" id="customerName" class="form-control" placeholder="Ví dụ: Nguyễn Văn A" required maxlength="100">
+                </div>
+                <div class="form-group">
+                    <label for="customerContact">Email hoặc Số điện thoại</label>
+                    <input type="text" id="customerContact" class="form-control" placeholder="Ví dụ: 0901234567 hoặc email@domain.com" maxlength="120">
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label>Chủ đề cần hỗ trợ <span style="color: var(--danger);">*</span></label>
+                <div class="topic-chips" id="topicChips">
+                    <button type="button" class="chip active" data-topic="Hỗ trợ đơn hàng">Hỗ trợ đơn hàng</button>
+                    <button type="button" class="chip" data-topic="Thanh toán &amp; Hoàn tiền">Thanh toán &amp; Hoàn tiền</button>
+                    <button type="button" class="chip" data-topic="Kỹ thuật &amp; Lỗi hệ thống">Kỹ thuật &amp; Lỗi hệ thống</button>
+                    <button type="button" class="chip" data-topic="Tư vấn sản phẩm">Tư vấn sản phẩm</button>
+                    <button type="button" class="chip" data-topic="Khác">Khác</button>
+                </div>
+                <input type="text" id="topicInput" class="form-control" value="Hỗ trợ đơn hàng" required maxlength="120">
+            </div>
+
+            <div class="form-group">
+                <label for="initialMessage">Nội dung cần hỗ trợ</label>
+                <textarea id="initialMessage" class="form-control" placeholder="Mô tả ngắn gọn vấn đề bạn đang gặp phải..." maxlength="1000"></textarea>
+            </div>
+
+            <button type="submit" id="startChatBtn" class="btn btn-primary">Bắt đầu trò chuyện</button>
+        </form>
+    </section>
+
+    <!-- Step 2: Live Chat Box -->
+    <section id="chatSection" class="card chat-card hidden">
+        <div class="chat-header">
+            <div class="chat-header-info">
+                <h3>
+                    <span id="roomTitle">Phiên hỗ trợ</span>
+                    <span id="roomStatusPill" class="status-pill status-WAITING">WAITING</span>
+                </h3>
+                <p id="roomSubtitle">Đang chờ nhân viên tiếp nhận...</p>
+            </div>
+            <div style="display: flex; gap: 8px;">
+                <button type="button" id="closeRoomBtn" class="btn btn-danger-outline btn-sm">Kết thúc</button>
+                <button type="button" id="newRoomBtn" class="btn btn-outline btn-sm hidden">Phiên mới</button>
+            </div>
+        </div>
+
+        <div id="messagesContainer" class="chat-messages"></div>
+
+        <div id="typingIndicator" class="typing-bar"></div>
+
+        <div id="chatInputArea" class="chat-input-area">
+            <div class="quick-replies">
+                <button type="button" class="chip quick-msg" data-msg="Xin chào, tôi cần kiểm tra trạng thái đơn hàng.">Kiểm tra đơn hàng</button>
+                <button type="button" class="chip quick-msg" data-msg="Tôi gặp lỗi khi thanh toán.">Lỗi thanh toán</button>
+                <button type="button" class="chip quick-msg" data-msg="Cảm ơn nhân viên đã hỗ trợ!">Cảm ơn</button>
+            </div>
+            <form id="sendMessageForm" class="input-row">
+                <input type="text" id="messageInput" class="form-control" placeholder="Nhập tin nhắn gửi đến nhân viên hỗ trợ..." autocomplete="off">
+                <button type="submit" id="sendBtn" class="btn btn-primary">Gửi</button>
+            </form>
+        </div>
+
+        <!-- Rating Section (shown when CLOSED) -->
+        <div id="ratingBox" class="rating-box hidden">
+            <h4>Đánh giá chất lượng hỗ trợ</h4>
+            <div class="stars" id="starContainer">
+                <button type="button" class="star-btn" data-star="1">★</button>
+                <button type="button" class="star-btn" data-star="2">★</button>
+                <button type="button" class="star-btn" data-star="3">★</button>
+                <button type="button" class="star-btn" data-star="4">★</button>
+                <button type="button" class="star-btn" data-star="5">★</button>
+            </div>
+            <div class="input-row">
+                <input type="text" id="feedbackInput" class="form-control" placeholder="Nhận xét thêm (không bắt buộc)...">
+                <button type="button" id="submitRatingBtn" class="btn btn-primary btn-sm">Gửi đánh giá</button>
+            </div>
+            <p id="ratingResultMsg" style="font-size: 12px; color: var(--success); margin-top: 6px;"></p>
+        </div>
+    </section>
+</main>
+
+<script th:src="@{/webjars/sockjs-client/1.5.1/sockjs.min.js}"></script>
+<script th:src="@{/webjars/stomp-websocket/2.3.4/stomp.min.js}"></script>
+<script th:src="@{/js/customer-chat.js}"></script>
+</body>
+</html>

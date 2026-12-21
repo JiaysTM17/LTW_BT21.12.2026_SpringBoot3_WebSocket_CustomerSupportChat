@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Agent Desk — Bảng điều khiển CSKH</title>
+    <link rel="stylesheet" th:href="@{/css/support-chat.css}">
+</head>
+<body>
+<header class="topbar">
+    <div class="brand">
+        <div class="brand-icon agent">AG</div>
+        <div>
+            <h1>Agent Desk — Hỗ trợ Khách hàng</h1>
+            <p>Quản lý hàng đợi &amp; trò chuyện thời gian thực qua WebSocket</p>
+        </div>
+    </div>
+    <div class="topbar-actions">
+        <div style="display: flex; align-items: center; gap: 6px;">
+            <label for="agentNameInput" style="font-size: 12px; font-weight: 600; color: var(--text-muted);">Nhân viên:</label>
+            <input type="text" id="agentNameInput" class="form-control" style="width: 150px; padding: 6px 10px; font-size: 13px;" value="Agent Kiệt">
+        </div>
+        <span id="wsConnectionsBadge" class="conn-badge">
+            <span>Kết nối WS: <strong id="activeConnectionsCount">0</strong></span>
+        </span>
+        <span id="wsStatusBadge" class="conn-badge">
+            <span class="conn-dot"></span>
+            <span id="wsStatusText">Đang kết nối...</span>
+        </span>
+        <a href="/" target="_blank" class="btn btn-outline btn-sm">Mở trang Khách hàng</a>
+    </div>
+</header>
+
+<main class="agent-shell">
+    <!-- Live Stats -->
+    <section class="stats-strip">
+        <div class="stat-card">
+            <div class="label">Tổng phiên hỗ trợ</div>
+            <div class="value" id="statTotal">0</div>
+        </div>
+        <div class="stat-card">
+            <div class="label">Đang chờ tiếp nhận</div>
+            <div class="value" style="color: var(--warning);" id="statWaiting">0</div>
+        </div>
+        <div class="stat-card">
+            <div class="label">Đang hỗ trợ</div>
+            <div class="value" style="color: var(--success);" id="statActive">0</div>
+        </div>
+        <div class="stat-card">
+            <div class="label">Đã kết thúc</div>
+            <div class="value" style="color: var(--text-muted);" id="statClosed">0</div>
+        </div>
+    </section>
+
+    <section class="agent-workspace">
+        <!-- Left Sidebar: Rooms Queue -->
+        <aside class="card rooms-panel">
+            <div class="filter-tabs" id="filterTabs">
+                <button type="button" class="filter-tab active" data-filter="ALL">Tất cả</button>
+                <button type="button" class="filter-tab" data-filter="WAITING">Chờ</button>
+                <button type="button" class="filter-tab" data-filter="ACTIVE">Đang chat</button>
+                <button type="button" class="filter-tab" data-filter="CLOSED">Đã đóng</button>
+            </div>
+            <div id="roomsList" class="rooms-list">
+                <div class="empty-state">
+                    <p>Chưa có phiên hỗ trợ nào.</p>
+                </div>
+            </div>
+        </aside>
+
+        <!-- Right Panel: Active Conversation -->
+        <section class="card chat-card" style="height: 100%;">
+            <div id="noRoomSelected" class="empty-state">
+                <div>
+                    <h3 style="margin-bottom: 6px; color: var(--text);">Chọn một phiên hỗ trợ</h3>
+                    <p>Chọn khách hàng ở danh sách bên trái để xem nội dung và bắt đầu hỗ trợ.</p>
+                </div>
+            </div>
+
+            <div id="activeRoomPanel" class="hidden" style="display: flex; flex-direction: column; height: 100%;">
+                <div class="chat-header">
+                    <div class="chat-header-info">
+                        <h3>
+                            <span id="activeCustomerName">Khách hàng</span>
+                            <span id="activeRoomStatus" class="status-pill status-WAITING">WAITING</span>
+                        </h3>
+                        <p id="activeRoomMeta">Chủ đề: ...</p>
+                    </div>
+                    <div style="display: flex; gap: 8px;">
+                        <button type="button" id="acceptRoomBtn" class="btn btn-agent btn-sm">Tiếp nhận hỗ trợ</button>
+                        <button type="button" id="agentCloseRoomBtn" class="btn btn-danger-outline btn-sm">Kết thúc phiên</button>
+                    </div>
+                </div>
+
+                <div id="agentMessagesContainer" class="chat-messages"></div>
+                <div id="agentTypingIndicator" class="typing-bar"></div>
+
+                <div id="agentInputArea" class="chat-input-area">
+                    <div class="quick-replies">
+                        <button type="button" class="chip canned-reply" data-msg="Xin chào! Tôi là nhân viên CSKH, tôi có thể giúp gì cho bạn hôm nay?">Chào hỏi</button>
+                        <button type="button" class="chip canned-reply" data-msg="Bạn vui lòng cung cấp mã đơn hàng hoặc email đăng ký để tôi kiểm tra nhé.">Hỏi mã đơn</button>
+                        <button type="button" class="chip canned-reply" data-msg="Tôi đã kiểm tra và xử lý xong yêu cầu của bạn. Bạn vui lòng kiểm tra lại giúp tôi nhé!">Đã xử lý</button>
+                        <button type="button" class="chip canned-reply" data-msg="Cảm ơn bạn đã liên hệ. Nếu cần hỗ trợ thêm, bạn cứ nhắn lại nhé!">Cảm ơn</button>
+                    </div>
+                    <form id="agentSendForm" class="input-row">
+                        <input type="text" id="agentMessageInput" class="form-control" placeholder="Nhập phản hồi gửi cho khách hàng..." autocomplete="off">
+                        <button type="submit" id="agentSendBtn" class="btn btn-agent">Gửi</button>
+                    </form>
+                </div>
+            </div>
+        </section>
+    </section>
+</main>
+
+<script th:src="@{/webjars/sockjs-client/1.5.1/sockjs.min.js}"></script>
+<script th:src="@{/webjars/stomp-websocket/2.3.4/stomp.min.js}"></script>
+<script th:src="@{/js/agent-chat.js}"></script>
+</body>
+</html>
